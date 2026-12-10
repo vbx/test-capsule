@@ -1,0 +1,27 @@
+[tools]
+kind = "0.32.0"
+kubectl = "1.36.2"
+helm = "4.1.4"
+
+[env]
+KUBECONFIG = "{{config_root}}/.lab/kubeconfig"
+KUBECACHEDIR = "{{config_root}}/.lab/kube-cache"
+HELM_CACHE_HOME = "{{config_root}}/.lab/helm/cache"
+HELM_CONFIG_HOME = "{{config_root}}/.lab/helm/config"
+HELM_DATA_HOME = "{{config_root}}/.lab/helm/data"
+DOCKER_CONTEXT = "{{ env.LAB_DOCKER_CONTEXT | default(value='default') }}"
+KIND_EXPERIMENTAL_PROVIDER = "docker"
+LAB_CLUSTER = "{{ env.LAB_CLUSTER | default(value='capsule-lab') }}"
+LAB_HTTP_PORT = "{{ env.LAB_HTTP_PORT | default(value='8080') }}"
+
+[tasks.up]
+description = "Déployer le cluster et vérifier les deux tenants"
+run = "bash -ex scripts/up.sh && bash -ex scripts/test.sh"
+
+[tasks.test]
+description = "Vérifier les routes depuis l’hôte et les droits des propriétaires"
+run = "bash -ex scripts/test.sh"
+
+[tasks.down]
+description = "Supprimer le cluster Kind du lab"
+run = 'kind delete cluster --name "$LAB_CLUSTER" --kubeconfig "$KUBECONFIG"'

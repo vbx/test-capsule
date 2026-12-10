@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -eu
+cd -- "$(dirname -- "$0")"
+
+# mise reads these directories before it loads the project configuration.
+export MISE_DATA_DIR="$PWD/.lab/mise/data"
+export MISE_CACHE_DIR="$PWD/.lab/mise/cache"
+export MISE_STATE_DIR="$PWD/.lab/mise/state"
+export MISE_CONFIG_DIR="$PWD/.lab/mise/config"
+exec mise "$@"
