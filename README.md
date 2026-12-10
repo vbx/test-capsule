@@ -7,9 +7,23 @@ Ce lab fait passer deux requêtes HTTP par la même adresse locale. Cilium lit l
 | `tenant-a` | `owner-tenant-a` | `tenant-a-hello` | `http://tenant-a.localhost:8080/` |
 | `tenant-b` | `owner-tenant-b` | `tenant-b-hello` | `http://tenant-b.localhost:8080/` |
 
-## Déployer
+## Outils à installer sur la machine hôte
 
-Le lab a été testé sur Linux x86-64 avec Bash, mise, curl et un moteur Docker local en mode rootful avec cgroup v2. Il faut pouvoir lancer des conteneurs Kind privilégiés pour que Cilium charge ses programmes eBPF. Le premier lancement nécessite un accès Internet pour télécharger les outils, les charts et les images. [Installer mise](https://mise.jdx.dev/getting-started.html)
+Le lab a été testé sur **Linux x86-64 avec cgroup v2**. Avant de commencer, vérifier que les outils suivants sont disponibles sur la machine.
+
+| Outil | Utilisation |
+| --- | --- |
+| Git | Cloner le dépôt. |
+| Bash, sed et grep | Exécuter le lanceur et les scripts du projet. Ces outils sont généralement fournis par la distribution. |
+| Docker Engine et sa CLI `docker` | Lancer les deux nœuds Kind. Utiliser un moteur local démarré en mode rootful, accessible au compte qui lance le lab. Cilium a besoin de conteneurs privilégiés pour charger ses programmes eBPF. |
+| mise | Fournir les versions des outils Kubernetes prévues par le projet. [Guide de mise](https://mise.jdx.dev/getting-started.html) |
+| curl | Tester les deux routes HTTP depuis l’hôte. La version utilisée pour valider le lab est 8.18.0. |
+
+**Outils gérés par mise dans le projet** — Kind `0.32.0`, kubectl `1.36.2` et Helm `4.1.4`. La commande `./lab install` les place dans `.lab/mise/`. Les versions sont déclarées dans [mise.toml](mise.toml).
+
+Cilium, Capsule et les ressources Gateway API sont déployés dans le cluster par `./lab run up`. Le premier lancement nécessite un accès Internet pour télécharger les outils, les charts et les images.
+
+## Déployer
 
 Après avoir cloné le dépôt, ouvrir un terminal à sa racine. Vérifier que le moteur Docker répond sur le contexte utilisé par le lab. Pour choisir un autre contexte local, exporter `LAB_DOCKER_CONTEXT` dans ce terminal.
 
@@ -25,7 +39,7 @@ Le port `127.0.0.1:8080` doit être libre. Si besoin, choisir un autre port avan
 ./lab run up
 ```
 
-`./lab` lance mise avec ses répertoires dans `.lab/mise/`. Les versions de Kind, kubectl et Helm sont fixées dans `mise.toml`. Le kubeconfig du cluster est dans `.lab/kubeconfig`. Les images et les conteneurs sont stockés par Docker.
+Le kubeconfig du cluster est dans `.lab/kubeconfig`. Les images et les conteneurs sont stockés par Docker.
 
 `up` crée le cluster `capsule-lab` avec un control-plane et un worker. Il installe les CRD Gateway API, Cilium en remplacement de kube-proxy, puis Capsule. Chaque propriétaire crée son namespace par impersonation. La Gateway `gateway-system/shared` écoute sur le worker et chaque listener accepte les routes du tenant portant le label Capsule correspondant. Les commandes de déploiement et de vérification s’affichent à l’exécution. Relancer `up` reprend sur le cluster existant.
 
