@@ -1,19 +1,19 @@
 apiVersion: capsule.clastix.io/v1beta2
 kind: Tenant
 metadata:
-  name: TENANT
+  name: tenant-b
 spec:
   forceTenantPrefix: true
   owners:
     - kind: User
-      name: OWNER
+      name: owner-tenant-b
 ---
 apiVersion: capsule.clastix.io/v1beta2
 kind: TenantOwner
 metadata:
-  name: OWNER
+  name: owner-tenant-b
   labels:
-    projectcapsule.dev/tenant: TENANT
+    projectcapsule.dev/tenant: tenant-b
 spec:
   kind: User
-  name: OWNER
+  name: owner-tenant-b

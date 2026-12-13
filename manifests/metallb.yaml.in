@@ -1,0 +1,33 @@
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: tenant-a
+  namespace: metallb-system
+spec:
+  addresses: [@TENANT_A_IP@/32]
+  autoAssign: false
+  serviceAllocation:
+    namespaces: [tenant-a-hello]
+---
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: tenant-b
+  namespace: metallb-system
+spec:
+  addresses: [@TENANT_B_IP@/32]
+  autoAssign: false
+  serviceAllocation:
+    namespaces: [tenant-b-hello]
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: tenants
+  namespace: metallb-system
+spec:
+  ipAddressPools: [tenant-a, tenant-b]
+  interfaces: ["@METALLB_INTERFACE@"]
+  nodeSelectors:
+    - matchLabels:
+        capsule-lab-gateway: "true"

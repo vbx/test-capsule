@@ -1,0 +1,43 @@
+repositories:
+  - name: cilium
+    url: https://helm.cilium.io
+
+  - name: metallb
+    url: https://metallb.github.io/metallb
+
+helmDefaults:
+  wait: true
+  timeout: 600
+
+releases:
+  - name: cilium
+    namespace: kube-system
+    chart: cilium/cilium
+    version: 1.20.5
+    values:
+      - manifests/cilium-values.yaml.gotmpl
+
+  - name: capsule
+    namespace: capsule-system
+    createNamespace: true
+    chart: oci://ghcr.io/projectcapsule/charts/capsule
+    version: 0.15.2
+    needs:
+      - kube-system/cilium
+    values:
+      - certManager:
+          generateCertificates: false
+        tls:
+          enableController: true
+          create: true
+
+  - name: metallb
+    namespace: metallb-system
+    createNamespace: true
+    chart: metallb/metallb
+    version: 0.16.2
+    needs:
+      - kube-system/cilium
+    values:
+      - frrk8s:
+          enabled: false

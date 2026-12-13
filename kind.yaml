@@ -5,11 +5,8 @@ networking:
   kubeProxyMode: none
 nodes:
   - role: control-plane
+    image: &nodeImage kindest/node:v1.36.1@sha256:3489c7674813ba5d8b1a9977baea8a6e553784dab7b84759d1014dbd78f7ebd5
   - role: worker
+    image: *nodeImage
     labels:
       capsule-lab-gateway: "true"
-    extraPortMappings:
-      - containerPort: 8080
-        hostPort: 8080
-        listenAddress: "127.0.0.1"
-        protocol: TCP

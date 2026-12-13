@@ -2,6 +2,7 @@
 kind = "0.32.0"
 kubectl = "1.36.2"
 helm = "4.1.4"
+helmfile = "1.8.7"
 
 [env]
 KUBECONFIG = "{{config_root}}/.lab/kubeconfig"
@@ -12,11 +13,17 @@ HELM_DATA_HOME = "{{config_root}}/.lab/helm/data"
 DOCKER_CONTEXT = "{{ env.LAB_DOCKER_CONTEXT | default(value='default') }}"
 KIND_EXPERIMENTAL_PROVIDER = "docker"
 LAB_CLUSTER = "{{ env.LAB_CLUSTER | default(value='capsule-lab') }}"
-LAB_HTTP_PORT = "{{ env.LAB_HTTP_PORT | default(value='8080') }}"
+
+[tasks]
+config = { description = "Préparer la configuration réseau locale", run = "python3 scripts/config.py" }
+cluster = { hide = true, run = "bash scripts/cluster.sh" }
+controllers = { hide = true, run = "bash scripts/controllers.sh" }
+tenants = { hide = true, run = "bash scripts/tenants.sh" }
 
 [tasks.up]
+alias = "default"
 description = "Déployer le cluster et vérifier les deux tenants"
-run = "bash -ex scripts/up.sh && bash -ex scripts/test.sh"
+run = [{ task = "config" }, { task = "cluster" }, { task = "controllers" }, { task = "tenants" }, { task = "test" }]
 
 [tasks.test]
 description = "Vérifier les routes depuis l’hôte et les droits des propriétaires"
@@ -24,4 +31,4 @@ run = "bash -ex scripts/test.sh"
 
 [tasks.down]
 description = "Supprimer le cluster Kind du lab"
-run = 'kind delete cluster --name "$LAB_CLUSTER" --kubeconfig "$KUBECONFIG"'
+run = "bash scripts/down.sh"

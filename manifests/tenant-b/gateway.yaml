@@ -1,0 +1,17 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: gateway
+spec:
+  gatewayClassName: cilium
+  infrastructure:
+    annotations:
+      metallb.io/address-pool: tenant-b
+  listeners:
+    - name: http
+      hostname: tenant-b.localhost
+      port: 80
+      protocol: HTTP
+      allowedRoutes:
+        namespaces:
+          from: Same

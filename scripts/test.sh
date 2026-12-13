@@ -1,23 +1,38 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source .lab/config.env
 
-kubectl -n gateway-system wait --for=condition=Programmed gateway/shared --timeout=2m
 for tenant in tenant-a tenant-b; do
   ns="$tenant-hello"
+  kubectl -n "$ns" wait --for=condition=Programmed gateway/gateway --timeout=2m
   other=tenant-a-hello
-  if [[ $tenant == tenant-a ]]; then other=tenant-b-hello; fi
+  ip=$TENANT_B_IP
+  if [[ $tenant == tenant-a ]]; then
+    other=tenant-b-hello
+    ip=$TENANT_A_IP
+  fi
   actor=(kubectl --as="owner-$tenant" --as-group=projectcapsule.dev --as-group=system:authenticated)
-  "${actor[@]}" auth can-i get pods -n "$ns"
-  # kubectl exits 1 for an RBAC denial. A connection error must fail the test.
-  decision=$("${actor[@]}" auth can-i get pods -n "$other") || [[ $decision == no ]]
-  [[ $decision == no ]]
+  for check in "get pods" "patch gateways.gateway.networking.k8s.io" "patch httproutes.gateway.networking.k8s.io"; do
+    read -r verb resource <<< "$check"
+    "${actor[@]}" auth can-i "$verb" "$resource" -n "$ns"
+    # kubectl exits 1 for an RBAC denial. A connection error must fail the test.
+    decision=$("${actor[@]}" auth can-i "$verb" "$resource" -n "$other") || [[ $decision == no ]]
+    [[ $decision == no ]]
+  done
   for condition in Accepted ResolvedRefs; do
     kubectl -n "$ns" wait httproute/hello --timeout=2m \
       --for="jsonpath={.status.parents[0].conditions[?(@.type==\"$condition\")].status}=True"
   done
-  url="http://$tenant.localhost:$LAB_HTTP_PORT/"
+  kubectl -n "$ns" wait service/cilium-gateway-gateway --timeout=2m \
+    --for="jsonpath={.status.loadBalancer.ingress[0].ip}=$ip"
+  kubectl -n "$ns" wait gateway/gateway --timeout=2m \
+    --for="jsonpath={.status.addresses[0].value}=$ip"
+  url="http://$tenant.localhost/"
   body=$(curl -4fsS --noproxy '*' --connect-timeout 2 --max-time 5 \
-    --retry 10 --retry-delay 2 --retry-all-errors "$url")
+    --retry 10 --retry-delay 2 --retry-all-errors --resolve "$tenant.localhost:80:$ip" "$url")
   printf '%s → %s\n' "$url" "$body"
   [[ $body == "Hello from $tenant" ]]
+  status=$(curl -4sS --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' \
+    --resolve "${other%-hello}.localhost:80:$ip" "http://${other%-hello}.localhost/")
+  [[ $status == 404 ]]
 done

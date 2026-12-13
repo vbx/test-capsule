@@ -1,11 +1,11 @@
 # Tester Capsule sur Kind avec Cilium Gateway API
 
-Ce lab fait passer deux requêtes HTTP par la même adresse locale. Cilium lit le nom d’hôte et dirige chaque requête vers le service `hello` du tenant correspondant. Capsule rattache les namespaces aux tenants et gère les droits de leurs propriétaires.
+Chaque tenant possède une Gateway dans son namespace et une IP MetalLB dédiée sur le port HTTP 80. Cilium lit le nom d’hôte et dirige chaque requête vers le service `hello` du tenant correspondant. Capsule rattache les namespaces aux tenants et gère les droits de leurs propriétaires.
 
-| Tenant Capsule | Propriétaire | Namespace | URL depuis l’hôte |
+| Tenant Capsule | Propriétaire | Namespace | Nom HTTP et IP locale |
 | --- | --- | --- | --- |
-| `tenant-a` | `owner-tenant-a` | `tenant-a-hello` | `http://tenant-a.localhost:8080/` |
-| `tenant-b` | `owner-tenant-b` | `tenant-b-hello` | `http://tenant-b.localhost:8080/` |
+| `tenant-a` | `owner-tenant-a` | `tenant-a-hello` | `tenant-a.localhost` → `TENANT_A_IP` |
+| `tenant-b` | `owner-tenant-b` | `tenant-b-hello` | `tenant-b.localhost` → `TENANT_B_IP` |
 
 ## Outils à installer sur la machine hôte
 
@@ -14,14 +14,15 @@ Le lab a été testé sur **Linux x86-64 avec cgroup v2**. Avant de commencer, v
 | Outil | Utilisation |
 | --- | --- |
 | Git | Cloner le dépôt. |
-| Bash, sed et grep | Exécuter le lanceur et les scripts du projet. Ces outils sont généralement fournis par la distribution. |
-| Docker Engine et sa CLI `docker` | Lancer les deux nœuds Kind. Utiliser un moteur local démarré en mode rootful, accessible au compte qui lance le lab. Cilium a besoin de conteneurs privilégiés pour charger ses programmes eBPF. |
+| Python 3 et iproute2 | Détecter les réseaux IPv4 disponibles avant de créer le cluster. |
+| Bash, sed et grep | Exécuter les tâches de préparation de Kind et les tests. Ces outils sont généralement fournis par la distribution. |
+| Docker Engine récent avec prise en charge de `com.docker.network.endpoint.ifname` et sa CLI `docker` | Lancer les deux nœuds Kind. Utiliser un moteur local démarré en mode rootful, accessible au compte qui lance le lab. Cilium a besoin de conteneurs privilégiés pour charger ses programmes eBPF. |
 | mise | Fournir les versions des outils Kubernetes prévues par le projet. [Guide de mise](https://mise.jdx.dev/getting-started.html) |
 | curl | Tester les deux routes HTTP depuis l’hôte. La version utilisée pour valider le lab est 8.18.0. |
 
-**Outils gérés par mise dans le projet** — Kind `0.32.0`, kubectl `1.36.2` et Helm `4.1.4`. La commande `./lab install` les place dans `.lab/mise/`. Les versions sont déclarées dans [mise.toml](mise.toml).
+**Outils gérés par mise** — Kind `0.32.0`, kubectl `1.36.2`, Helm `4.1.4` et Helmfile `1.8.7`. La commande `mise install` utilise le répertoire d’outils habituel de mise. Les versions sont déclarées dans [mise.toml](mise.toml).
 
-Cilium, Capsule et les ressources Gateway API sont déployés dans le cluster par `./lab run up`. Le premier lancement nécessite un accès Internet pour télécharger les outils, les charts et les images.
+Le premier lancement nécessite un accès Internet pour télécharger les outils, les CRD Gateway API, les charts et les images.
 
 ## Déployer
 
@@ -31,64 +32,69 @@ Après avoir cloné le dépôt, ouvrir un terminal à sa racine. Vérifier que l
 docker --context "${LAB_DOCKER_CONTEXT:-default}" info
 ```
 
-Le port `127.0.0.1:8080` doit être libre. Si besoin, choisir un autre port avant le déploiement avec `export LAB_HTTP_PORT=18080`. Pour lancer une deuxième copie du lab sur la même machine, lui attribuer aussi un nom distinct avec `export LAB_CLUSTER=capsule-lab-2`. Garder ces variables dans le même terminal pour le déploiement, les tests et la suppression. Les exemples ci-dessous utilisent les valeurs par défaut.
+Au premier lancement, mise génère `.lab/config.env` avant de créer Kind. Le fichier contient le sous-réseau du bridge Docker interne (`METALLB_SUBNET`) et les deux IP dédiées (`TENANT_A_IP`, `TENANT_B_IP`). Le script choisit un /29 libre en consultant les réseaux Docker et les routes IPv4 de l’hôte. Si le bridge du lab existe déjà, il reprend son sous-réseau et ses réservations.
 
 ```bash
-./lab trust
-./lab install
-./lab run up
+mise trust
+mise install
+mise run
 ```
+
+Pour personnaliser les IP avant le premier déploiement, exécuter `mise run config`, modifier `.lab/config.env`, puis lancer `mise run up`. Les lancements suivants valident le fichier et conservent les valeurs choisies. Si elles diffèrent du bridge en service, la préparation s’arrête avant de toucher au cluster.
+
+Docker réserve les deux IP avec `--aux-address`. Dans `.lab/config.env`, `KIND_INTERFACE` désigne l’interface principale déjà présente dans les nœuds (par défaut `eth0`). `METALLB_INTERFACE` choisit le nom de la seconde interface (par défaut `vip0`) lorsque Docker raccorde le worker au bridge. Choisir ce nom avant le premier raccordement. MetalLB y annonce les IP pour les requêtes provenant de l’hôte Linux.
 
 Le kubeconfig du cluster est dans `.lab/kubeconfig`. Les images et les conteneurs sont stockés par Docker.
 
-`up` crée le cluster `capsule-lab` avec un control-plane et un worker. Il installe les CRD Gateway API, Cilium en remplacement de kube-proxy, puis Capsule. Chaque propriétaire crée son namespace par impersonation. La Gateway `gateway-system/shared` écoute sur le worker et chaque listener accepte les routes du tenant portant le label Capsule correspondant. Les commandes de déploiement et de vérification s’affichent à l’exécution. Relancer `up` reprend sur le cluster existant.
+`mise run` exécute la tâche `up`. Elle crée le cluster `capsule-lab` avec un control-plane et un worker, installe les CRD Gateway API, puis déploie Cilium, Capsule et MetalLB dans l’ordre déclaré dans [helmfile.yaml](helmfile.yaml).
+
+Le namespace de chaque tenant est créé sous l’identité de son propriétaire. Une fois que Capsule lui a attribué le label du tenant, mise applique la Gateway, le Deployment, le Service et la HTTPRoute avec Kustomize. Chaque Gateway expose son Service LoadBalancer sur sa propre IP et accepte uniquement les routes de son namespace (`allowedRoutes.namespaces.from: Same`). Le rôle local `gateway-manager` autorise le propriétaire à gérer les Gateways et les HTTPRoutes de son namespace. Les hôtes et les réponses HTTP de chaque tenant se trouvent dans [tenant-a](manifests/tenant-a/) et [tenant-b](manifests/tenant-b/).
+
+Relancer `mise run up` reprend le déploiement sur le cluster existant. Mise appelle les scripts dans l’ordre suivant. [Configuration réseau](scripts/config.py) · [Préparation de Kind](scripts/cluster.sh) · [Installation des contrôleurs](scripts/controllers.sh) · [Déploiement des tenants](scripts/tenants.sh) · [Tests HTTP et contrôles de droits](scripts/test.sh)
+
+Les [pools MetalLB](manifests/metallb.yaml.in) contiennent chacun une IP et autorisent uniquement le namespace correspondant. Chaque Gateway demande son pool par l’annotation `metallb.io/address-pool` de son Service.
 
 ## Tester depuis l’hôte
 
+Les noms en `.localhost` se résolvent normalement vers la boucle locale. Utiliser `--resolve` pour joindre la VIP tout en conservant le nom HTTP du tenant.
+
 ```bash
-curl -4fsS --noproxy '*' http://tenant-a.localhost:8080/
+source .lab/config.env
+curl -4fsS --noproxy '*' --resolve "tenant-a.localhost:80:$TENANT_A_IP" http://tenant-a.localhost/
 # Hello from tenant-a
-curl -4fsS --noproxy '*' http://tenant-b.localhost:8080/
+curl -4fsS --noproxy '*' --resolve "tenant-b.localhost:80:$TENANT_B_IP" http://tenant-b.localhost/
 # Hello from tenant-b
 ```
 
-Avec un curl récent, les noms en `.localhost` aboutissent à la boucle locale. Pour afficher l’adresse de connexion et l’en-tête HTTP `Host`, ajouter `-v`. Si le résolveur de l’hôte ne reconnaît pas ces noms, cette commande permet de tester le routage indépendamment de la résolution.
+Le test automatisé vérifie que Cilium a programmé les deux Gateways, accepté les deux routes et résolu leurs références. Il compare le contenu de chaque réponse HTTP et vérifie les droits de chaque propriétaire dans les deux namespaces.
 
 ```bash
-curl --noproxy '*' --resolve tenant-a.localhost:8080:127.0.0.1 http://tenant-a.localhost:8080/
-```
-
-Le test automatisé vérifie que Cilium a programmé la Gateway, accepté les deux routes et résolu leurs références. Il compare le contenu de chaque réponse HTTP et vérifie les droits de chaque propriétaire dans les deux namespaces.
-
-```bash
-./lab run test
+mise run test
 ```
 
 ## Observer Capsule et les routes
 
 ```bash
-./lab exec -- kubectl get nodes
-./lab exec -- kubectl get tenants
-./lab exec -- kubectl get namespaces -L capsule.clastix.io/tenant
-./lab exec -- kubectl get gateway,httproute -A
-./lab exec -- kubectl -n gateway-system describe gateway shared
+mise exec -- kubectl get nodes
+mise exec -- kubectl get tenants
+mise exec -- kubectl get namespaces -L capsule.clastix.io/tenant
+mise exec -- kubectl get gateway,httproute -A
+mise exec -- kubectl -n tenant-a-hello describe gateway gateway
 ```
 
 Pour voir la différence de droits, exécuter la même consultation avec l’identité du propriétaire A dans chacun des namespaces. La première commande liste son pod. La deuxième renvoie `Forbidden`.
 
 ```bash
-./lab exec -- kubectl --as=owner-tenant-a --as-group=projectcapsule.dev --as-group=system:authenticated get pods -n tenant-a-hello
-./lab exec -- kubectl --as=owner-tenant-a --as-group=projectcapsule.dev --as-group=system:authenticated get pods -n tenant-b-hello
+mise exec -- kubectl --as=owner-tenant-a --as-group=projectcapsule.dev --as-group=system:authenticated get pods -n tenant-a-hello
+mise exec -- kubectl --as=owner-tenant-a --as-group=projectcapsule.dev --as-group=system:authenticated get pods -n tenant-b-hello
 ```
 
 ## Supprimer le cluster
 
 ```bash
-./lab run down
+mise run down
 ```
 
-Cette commande supprime les deux nœuds Kind et les données Kubernetes du lab, puis libère le port 8080. Les outils restent dans le projet pour le prochain `./lab run up`.
+Cette commande supprime les deux nœuds Kind et les données Kubernetes du lab, puis supprime le bridge interne du lab. Les outils installés par mise restent disponibles pour le prochain déploiement.
 
-Les deux scripts contiennent toutes les commandes du lab. [Déploiement](scripts/up.sh) · [Vérifications](scripts/test.sh)
-
-Documentation des projets — [Ports publiés avec Kind](https://kind.sigs.k8s.io/docs/user/configuration/#extra-port-mappings) · [Cilium sur Kind](https://docs.cilium.io/en/stable/installation/kind/) · [Gateway API dans Cilium](https://docs.cilium.io/en/stable/network/servicemesh/gateway-api/gateway-api/) · [Prise en main de Capsule](https://projectcapsule.dev/docs/quickstart/)
+Documentation des projets — [Pools MetalLB](https://metallb.io/configuration/_advanced_ipaddresspool_configuration/) · [Cilium sur Kind](https://docs.cilium.io/en/stable/installation/kind/) · [Gateway API dans Cilium](https://docs.cilium.io/en/stable/network/servicemesh/gateway-api/gateway-api/) · [Prise en main de Capsule](https://projectcapsule.dev/docs/quickstart/)
