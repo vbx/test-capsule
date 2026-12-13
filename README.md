@@ -54,6 +54,8 @@ Relancer `mise run up` reprend le déploiement sur le cluster existant. Mise app
 
 Les [pools MetalLB](manifests/metallb.yaml.in) contiennent chacun une IP et autorisent uniquement le namespace correspondant. Chaque Gateway demande son pool par l’annotation `metallb.io/address-pool` de son Service.
 
+Le label `capsule-lab/network-isolation: "enabled"` dans chaque `tenant.yaml` active la [règle commune](manifests/tenant-isolation.yaml). Capsule réplique la CiliumNetworkPolicy `namespace-isolation` dans chaque namespace actuel ou futur de ces tenants. Elle autorise les échanges entre Pods du namespace et les requêtes DNS vers CoreDNS sur le port 53 (UDP et TCP). La [policy de l’application](manifests/hello/network-policy.yaml) autorise l’identité Cilium `ingress` à joindre les Pods `app: hello` sur TCP 8080 pour servir les Gateways. Les autres sorties des Pods, y compris vers Internet et vers les Pods de l’autre tenant, sont bloquées par défaut.
+
 ## Tester depuis l’hôte
 
 Les noms en `.localhost` se résolvent normalement vers la boucle locale. Utiliser `--resolve` pour joindre la VIP tout en conservant le nom HTTP du tenant.
@@ -66,7 +68,7 @@ curl -4fsS --noproxy '*' --resolve "tenant-b.localhost:80:$TENANT_B_IP" http://t
 # Hello from tenant-b
 ```
 
-Le test automatisé vérifie que Cilium a programmé les deux Gateways, accepté les deux routes et résolu leurs références. Il compare le contenu de chaque réponse HTTP et vérifie les droits de chaque propriétaire dans les deux namespaces.
+Le test automatisé vérifie que Cilium a programmé les deux Gateways, accepté les deux routes et résolu leurs références. Il compare le contenu de chaque réponse HTTP et vérifie les droits de chaque propriétaire dans les deux namespaces. Un Pod de test temporaire dans chaque namespace appelle ensuite son propre Service par son nom DNS et vérifie que la connexion à la ClusterIP du Service de l’autre tenant expire.
 
 ```bash
 mise run test

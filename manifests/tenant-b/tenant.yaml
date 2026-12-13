@@ -2,6 +2,8 @@ apiVersion: capsule.clastix.io/v1beta2
 kind: Tenant
 metadata:
   name: tenant-b
+  labels:
+    capsule-lab/network-isolation: "enabled"
 spec:
   forceTenantPrefix: true
   owners:

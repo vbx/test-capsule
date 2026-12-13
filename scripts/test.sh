@@ -35,4 +35,17 @@ for tenant in tenant-a tenant-b; do
   status=$(curl -4sS --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' \
     --resolve "${other%-hello}.localhost:80:$ip" "http://${other%-hello}.localhost/")
   [[ $status == 404 ]]
+
+  # Tester par IP pour qu'une erreur DNS ne masque pas un accès inter-tenant.
+  other_ip=$(kubectl -n "$other" get service hello -o jsonpath='{.spec.clusterIP}')
+  kubectl -n "$ns" run "isolation-test-$$" --image=curlimages/curl:8.12.1 \
+    --restart=Never --attach --rm --pod-running-timeout=2m \
+    --overrides='{"spec":{"automountServiceAccountToken":false}}' \
+    --command -- sh -ec '
+      body=$(curl --noproxy "*" -fsS --max-time 5 http://hello/)
+      [ "$body" = "Hello from $1" ]
+      rc=0
+      curl --noproxy "*" -sS --connect-timeout 3 --max-time 5 "http://$2/" -o /dev/null || rc=$?
+      [ "$rc" = 28 ] || { echo "Blocage attendu vers $2, code curl reçu : $rc" >&2; exit 1; }
+    ' sh "$tenant" "$other_ip"
 done
